@@ -236,8 +236,8 @@ def _write(args: str, workdir: Path) -> ToolResult:
     return ToolResult(observation=f"wrote {len(payload)} bytes to {path_raw}")
 
 
-def _submit(args: str, workdir: Path) -> ToolResult:
-    """`submit` — collects `git diff` for the final patch."""
+def git_diff(workdir: Path) -> str | None:
+    """The working tree's `git diff`, or None if git is missing or hangs."""
     try:
         proc = subprocess.run(
             ["git", "diff"],
@@ -246,10 +246,17 @@ def _submit(args: str, workdir: Path) -> ToolResult:
             text=True,
             timeout=BASH_TIMEOUT,
         )
-        diff = proc.stdout or ""
     except (subprocess.TimeoutExpired, FileNotFoundError):
+        return None
+    return (proc.stdout or "").strip()
+
+
+def _submit(args: str, workdir: Path) -> ToolResult:
+    """`submit` — collects `git diff` for the final patch."""
+    diff = git_diff(workdir)
+    if diff is None:
         diff = args.strip() or "(no diff available — git not found or timed out)"
-    submission = diff.strip() or "(empty diff)"
+    submission = diff or "(empty diff)"
     return ToolResult(
         observation="Submission collected.\n" + _trim(submission, limit=2_000),
         done=True,

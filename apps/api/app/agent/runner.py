@@ -286,6 +286,12 @@ def run_agent(
     else:
         exit_status = "exit_step_limit"
 
+    # Autosubmit: a run cut off by the step limit, cost cap or an LLM error
+    # often has a fix already in the working tree; keep it as the patch
+    # (SWE-agent does the same) instead of scoring the run with patch "".
+    if submission is None and exit_status in {"exit_step_limit", "exit_cost", "exit_error"}:
+        submission = tools_module.git_diff(config.workdir) or None
+
     _atomic_write(
         traj_path,
         _build_payload(

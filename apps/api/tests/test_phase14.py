@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -127,6 +128,27 @@ def test_agent_step_limit(workdir: Path, traj_dir: Path) -> None:
     )
     assert result.step_count == 3
     assert result.exit_status == "exit_step_limit"
+
+
+def test_agent_step_limit_autosubmits_diff(workdir: Path, traj_dir: Path) -> None:
+    git = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+    subprocess.run([*git, "init", "-q"], cwd=workdir, check=True)
+    subprocess.run([*git, "add", "."], cwd=workdir, check=True)
+    subprocess.run([*git, "commit", "-qm", "init"], cwd=workdir, check=True)
+    chat = _stub_chat_factory(
+        ["THOUGHT: patch\nACTION: write foo.py\nx = 2\n"]
+        + ["THOUGHT: spin\nACTION: bash echo hi"] * 50
+    )
+    result = run_agent(
+        AgentConfig(model="stub/model", workdir=workdir, max_steps=2),
+        run_id="agent-test",
+        trajectory_id="autosubmit",
+        trajectories_dir=traj_dir,
+        chat_fn=chat,
+    )
+    info = json.loads(result.file_path.read_text())["info"]
+    assert info["exit_status"] == "exit_step_limit"
+    assert "+x = 2" in info["submission"]
 
 
 def test_agent_cost_cap(workdir: Path, traj_dir: Path) -> None:
