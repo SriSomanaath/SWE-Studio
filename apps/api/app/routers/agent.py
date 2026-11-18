@@ -6,6 +6,8 @@ import os
 import re
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
@@ -51,15 +53,24 @@ def _source(req: AgentRunRequest | AgentEnsembleRequest) -> Path | None:
     return repo
 
 
-def _ensure_capacity(n: int) -> None:
+# Held from the capacity count until the Jobs exist, so two concurrent
+# requests can't both pass the same count.
+_capacity_lock = threading.Lock()
+
+
+@contextmanager
+def _reserve_capacity(n: int) -> Iterator[None]:
     if settings.agent_executor != "k8s":
+        yield
         return
     from app.agent import k8s
 
-    try:
-        k8s.ensure_capacity(n)
-    except k8s.CapacityError as exc:
-        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    with _capacity_lock:
+        try:
+            k8s.ensure_capacity(n)
+        except k8s.CapacityError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
+        yield
 
 
 def _launch(
@@ -109,7 +120,6 @@ def _launch(
 @router.post("/run", response_model=AgentRunAccepted, status_code=202)
 def post_run(req: AgentRunRequest) -> AgentRunAccepted:
     repo = _source(req)
-    _ensure_capacity(1)
     run_id, trajectory_id = _generate_ids(req)
     api_key = os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("OPENAI_API_KEY")
 
@@ -121,7 +131,8 @@ def post_run(req: AgentRunRequest) -> AgentRunAccepted:
         workdir=repo or Path("."),
         problem_statement=req.problem,
     )
-    _launch(config, req, run_id, trajectory_id)
+    with _reserve_capacity(1):
+        _launch(config, req, run_id, trajectory_id)
 
     file_path = settings.trajectories_dir.resolve() / run_id / f"{trajectory_id}.traj"
     return AgentRunAccepted(
@@ -141,7 +152,6 @@ def post_ensemble(req: AgentEnsembleRequest) -> AgentEnsembleAccepted:
         raise HTTPException(status_code=400, detail="ensemble capped at 6 models per call")
 
     repo = _source(req)
-    _ensure_capacity(len(req.models))  # all-or-nothing for a race
     timestamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
     run_id = f"ensemble-{timestamp}"
     if not _ID_RE.match(run_id):
@@ -149,37 +159,39 @@ def post_ensemble(req: AgentEnsembleRequest) -> AgentEnsembleAccepted:
 
     api_key = os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("OPENAI_API_KEY")
     trajectories: list[AgentRunAccepted] = []
-    for model in req.models:
-        slug = model.replace("/", "_").replace(":", "_")
-        trajectory_id = f"{slug}-{timestamp}"
-        if not _ID_RE.match(trajectory_id):
-            raise HTTPException(
-                status_code=400, detail=f"model produced unsafe trajectory id: {model}"
-            )
+    # All-or-nothing: an ensemble that would overshoot is refused whole.
+    with _reserve_capacity(len(req.models)):
+        for model in req.models:
+            slug = model.replace("/", "_").replace(":", "_")
+            trajectory_id = f"{slug}-{timestamp}"
+            if not _ID_RE.match(trajectory_id):
+                raise HTTPException(
+                    status_code=400, detail=f"model produced unsafe trajectory id: {model}"
+                )
 
-        config = AgentConfig(
-            model=model,
-            api_key=api_key,
-            max_steps=req.max_steps,
-            max_cost_usd=req.max_cost_usd,
-            workdir=repo or Path("."),
-            problem_statement=req.problem,
-            # Ignored by the k8s executor: the Job pod is already the sandbox.
-            docker_image=req.docker_image,
-        )
-        # One Job per model; they're scheduled and run in parallel.
-        _launch(config, req, run_id, trajectory_id)
-
-        file_path = settings.trajectories_dir.resolve() / run_id / f"{trajectory_id}.traj"
-        trajectories.append(
-            AgentRunAccepted(
-                run_id=run_id,
-                trajectory_id=trajectory_id,
-                file_path=str(file_path),
-                events_url=f"/runs/{run_id}/trajectories/{trajectory_id}/events",
-                trajectory_url=f"/runs/{run_id}/{trajectory_id}",
+            config = AgentConfig(
+                model=model,
+                api_key=api_key,
+                max_steps=req.max_steps,
+                max_cost_usd=req.max_cost_usd,
+                workdir=repo or Path("."),
+                problem_statement=req.problem,
+                # Ignored by the k8s executor: the Job pod is already the sandbox.
+                docker_image=req.docker_image,
             )
-        )
+            # One Job per model; they're scheduled and run in parallel.
+            _launch(config, req, run_id, trajectory_id)
+
+            file_path = settings.trajectories_dir.resolve() / run_id / f"{trajectory_id}.traj"
+            trajectories.append(
+                AgentRunAccepted(
+                    run_id=run_id,
+                    trajectory_id=trajectory_id,
+                    file_path=str(file_path),
+                    events_url=f"/runs/{run_id}/trajectories/{trajectory_id}/events",
+                    trajectory_url=f"/runs/{run_id}/{trajectory_id}",
+                )
+            )
 
     # When 2 models race, the natural follow-up is the run-vs-run matrix.
     compare_url: str | None = None

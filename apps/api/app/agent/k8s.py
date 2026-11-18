@@ -209,7 +209,8 @@ def ensure_capacity(n: int) -> None:
     Jobs directly per request, and Karpenter already turns Pending pods into
     nodes. The only missing piece is a ceiling on LLM spend + cluster size,
     which this count gives (the NodePool `limits` are the hard backstop).
-    ponytail: count-then-create is racy across concurrent requests/replicas;
+    routers/agent.py holds a lock from this check until its Jobs exist.
+    ponytail: that lock is per process, fine at api.yaml's `replicas: 1`;
     move to a DB-backed counter or a queue if the API scales out.
     """
     jobs = _batch_api().list_namespaced_job(
