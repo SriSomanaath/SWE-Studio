@@ -2111,7 +2111,9 @@ export interface operations {
     delete_annotation_annotations__annotation_id__delete: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Author"?: string | null;
+            };
             path: {
                 annotation_id: number;
             };

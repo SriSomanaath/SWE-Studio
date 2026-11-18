@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import time
 
 from fastapi import HTTPException
@@ -90,18 +91,23 @@ def create_annotation(
     )
 
 
-def update_annotation(annotation_id: int, body: str, author: str | None) -> Annotation:
+def _owned_annotation(annotation_id: int, author: str | None) -> sqlite3.Row:
+    """Only the author may edit/delete, mirroring the web UI. X-Author is
+    self-asserted, so this stops accidents, not attackers; set API_KEYS to
+    gate writes for real (app/auth.py)."""
     row = db.fetch_one("SELECT * FROM annotations WHERE id = ?", (annotation_id,))
     if not row:
         raise HTTPException(status_code=404, detail="Annotation not found")
+    if row["author"] != _author_or_default(author):
+        raise HTTPException(status_code=403, detail="Only the author can change this annotation")
+    return row
+
+
+def update_annotation(annotation_id: int, body: str, author: str | None) -> Annotation:
+    row = _owned_annotation(annotation_id, author)
     body = body.strip()
     if not body:
         raise HTTPException(status_code=400, detail="Annotation body cannot be empty")
-    auth = _author_or_default(author)
-    if row["author"] != auth:
-        # Phase 5 trust model: any author can edit (no auth). We log the new
-        # author but keep the original for attribution.
-        pass
     now = time.time()
     with db.write_tx() as conn:
         conn.execute(
@@ -129,10 +135,8 @@ def update_annotation(annotation_id: int, body: str, author: str | None) -> Anno
     )
 
 
-def delete_annotation(annotation_id: int) -> None:
-    row = db.fetch_one("SELECT 1 FROM annotations WHERE id = ?", (annotation_id,))
-    if not row:
-        raise HTTPException(status_code=404, detail="Annotation not found")
+def delete_annotation(annotation_id: int, author: str | None) -> None:
+    _owned_annotation(annotation_id, author)
     with db.write_tx() as conn:
         conn.execute("DELETE FROM annotations WHERE id = ?", (annotation_id,))
         conn.execute("DELETE FROM annotations_fts WHERE annotation_id = ?", (annotation_id,))

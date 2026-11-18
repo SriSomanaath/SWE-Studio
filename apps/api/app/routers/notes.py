@@ -52,8 +52,8 @@ def patch_annotation(
 
 
 @router.delete("/annotations/{annotation_id}", status_code=204)
-def delete_annotation(annotation_id: int) -> None:
-    svc.delete_annotation(annotation_id)
+def delete_annotation(annotation_id: int, x_author: AuthorHeader = None) -> None:
+    svc.delete_annotation(annotation_id, x_author)
 
 
 @router.get("/bookmarks", response_model=list[Bookmark])

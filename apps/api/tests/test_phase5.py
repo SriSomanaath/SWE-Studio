@@ -103,7 +103,14 @@ def test_create_list_delete_annotation(client: TestClient) -> None:
     assert res.status_code == 200
     assert res.json()["body"] == "edited"
 
-    res = client.delete(f"/annotations/{annotation_id}")
+    # Someone else can't edit or delete it.
+    res = client.patch(
+        f"/annotations/{annotation_id}", json={"body": "x"}, headers={"X-Author": "ben"}
+    )
+    assert res.status_code == 403
+    assert client.delete(f"/annotations/{annotation_id}").status_code == 403
+
+    res = client.delete(f"/annotations/{annotation_id}", headers={"X-Author": "ada"})
     assert res.status_code == 204
 
     assert client.get("/runs/run-N/trajectories/alpha/annotations").json() == []
