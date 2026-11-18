@@ -1,6 +1,6 @@
 # @swe-studio/sdk
 
-Push coding-agent trajectories to a [SWE Studio](https://github.com/<your-org>/SWE-Studio) instance from any Node / TypeScript agent.
+Push coding-agent trajectories to a [SWE Studio](https://github.com/SriSomanaath/SWE-Studio) instance from any Node / TypeScript agent.
 
 The SDK wraps the Studio `/ingest` endpoint with a context manager–style API. Each step you record is pushed to Studio immediately so its live mode lights up while your agent is still running.
 

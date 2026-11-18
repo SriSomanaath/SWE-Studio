@@ -87,7 +87,7 @@ configs:
 
 # {pretty}
 
-Coding-agent trajectories exported from a [SWE Studio](https://github.com/your-org/SWE-Studio) run.
+Coding-agent trajectories exported from a [SWE Studio](https://github.com/SriSomanaath/SWE-Studio) run.
 
 ## Summary
 

@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.urls]
-"Source" = "https://github.com/<your-org>/SWE-Studio"
+"Source" = "https://github.com/SriSomanaath/SWE-Studio"
 
 [project.scripts]
 swe-studio = "swe_studio_sdk.cli:main"
